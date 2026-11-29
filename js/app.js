@@ -528,12 +528,10 @@ window.BR_APP = (() => {
     const st = S.getState();
     const mName = C.MONTHS.find(m => m.id === currentMonth)?.name || currentMonth;
 
-    const accFields = [
+    const editableAccFields = [
       { key: 'kontoBudzet', label: 'Konto budżet', ico: '💳' },
       { key: 'kontoOgolne', label: 'Konto ogólne', ico: '🏦' },
-      { key: 'gotowka', label: 'Gotówka', ico: '💵' },
-      { key: 'inwestycje', label: 'Inwestycje', ico: '📈' },
-      { key: 'oszczednosci', label: 'Oszczędności', ico: '🛡️' }
+      { key: 'gotowka', label: 'Gotówka', ico: '💵' }
     ];
 
     const reconAbs = Math.abs(sum.discrepancy);
@@ -600,14 +598,10 @@ window.BR_APP = (() => {
               <table class="tbl">
                 <tbody>
                   <tr style="background:#eff6ff;">
-                    <td><strong>Stan budżetu na początku m-ca</strong></td>
-                    <td class="r num" style="font-weight:800;">
-                      ${editSections.accounts ? `
-                        <input type="number" step="0.01" class="acc-input" data-edit-opening="1" value="${Number(md.openingBalance) || 0}">
-                      ` : C.fmt(md.openingBalance)}
-                    </td>
+                    <td><strong>Stan budżetu na początku m-ca</strong> <span style="font-size:11px; color:#64748b; font-weight:500;">(auto z poprz. m-ca)</span></td>
+                    <td class="r num" style="font-weight:800; color:#1e3a8a;">${C.fmt(sum.openingBalance)}</td>
                   </tr>
-                  ${accFields.map(f => `
+                  ${editableAccFields.map(f => `
                     <tr>
                       <td>${f.ico} ${f.label}</td>
                       <td class="r num" style="font-weight:700;">
@@ -617,6 +611,14 @@ window.BR_APP = (() => {
                       </td>
                     </tr>
                   `).join('')}
+                  <tr>
+                    <td>📈 Inwestycje <span style="font-size:11px; color:#64748b;">(auto z Inwestycji)</span></td>
+                    <td class="r num" style="font-weight:800; color:#1d4ed8;">${C.fmt(sum.autoInwestycje)}</td>
+                  </tr>
+                  <tr>
+                    <td>🛡️ Oszczędności <span style="font-size:11px; color:#64748b;">(auto z Inwestycji)</span></td>
+                    <td class="r num" style="font-weight:800; color:#059669;">${C.fmt(sum.autoOszczednosci)}</td>
+                  </tr>
                   <tr>
                     <td>🤝 Pożyczone komuś <span style="font-size:11px; color:#64748b;">(auto z listy)</span></td>
                     <td class="r num" style="font-weight:800; color:#1d4ed8;">${C.fmt(sum.loansTotal)}</td>
@@ -861,17 +863,18 @@ window.BR_APP = (() => {
   function renderInvestments() {
     const st = S.getState();
     const inv = st.investments;
+    const compInv = S.getComputedInvestments(currentYear, '12');
 
-    const portfolioTotal = (inv.portfolio || []).reduce((a, b) => a + (Number(b.value) || 0), 0);
-    const savingsTotal = (inv.savings || []).reduce((a, b) => a + (Number(b.value) || 0), 0);
+    const portfolioTotal = compInv.portfolioTotal;
+    const savingsTotal = compInv.savingsTotal;
     const plTotal = (inv.realizedPL || []).reduce((a, b) => a + (Number(b.value) || 0), 0);
     const savGoal = Number(inv.savingsGoal) || 30000;
     const savPct = Math.min(100, Math.round((savingsTotal / savGoal) * 100));
 
-    // Alokacja / Rebalancing
+    // Alokacja / Rebalancing (na bazie automatycznie wyliczonych wartości portfela)
     const byGroup = {};
-    (inv.portfolio || []).forEach(item => {
-      byGroup[item.group] = (byGroup[item.group] || 0) + (Number(item.value) || 0);
+    compInv.portfolio.forEach(item => {
+      byGroup[item.group] = (byGroup[item.group] || 0) + (Number(item.currentValue) || 0);
     });
 
     const targetRows = (inv.targets || []).map((t, idx) => {
@@ -902,12 +905,13 @@ window.BR_APP = (() => {
       `;
     }).join('');
 
-    // Miesięczne wpłaty inwestycyjne w wybranym roku (wyliczane z operacji transakcyjnych)
+    // Miesięczne wpłaty inwestycyjne i oszczędnościowe w wybranym roku (wyliczane z operacji transakcyjnych)
     const invSummary = S.getInvestmentMonthlySummary(currentYear);
     const portfolioById = {};
     (inv.portfolio || []).forEach(p => { portfolioById[p.id] = p; });
+    (inv.savings || []).forEach(sv => { portfolioById[sv.id] = sv; });
 
-    const depRows = (inv.portfolio || []).map(item => {
+    const renderDepRow = (item) => {
       const rowMap = invSummary.byInstrument[item.id] || {};
       const rowSum = rowMap.total || 0;
       return `
@@ -926,7 +930,12 @@ window.BR_APP = (() => {
           <td class="r num" style="font-weight:800; color:${rowSum > 0 ? '#1d4ed8' : (rowSum < 0 ? '#dc2626' : '#64748b')};">${C.fmtShort(rowSum)}</td>
         </tr>
       `;
-    }).join('');
+    };
+
+    const depRows =
+      (inv.portfolio || []).map(renderDepRow).join('') +
+      `<tr style="background:#f1f5f9;"><td colspan="14" style="font-size:11px; font-weight:800; color:#065f46; text-transform:uppercase;">🛡️ Oszczędności i Poduszka</td></tr>` +
+      (inv.savings || []).map(renderDepRow).join('');
 
     const depTotalRow = `
       <tr style="background:#f8fafc; font-weight:800; border-top:2px solid #cbd5e1;">
@@ -1021,41 +1030,35 @@ window.BR_APP = (() => {
 
       <div class="grid-2">
         <div class="card">
-          <div class="card-header" style="${editSections.portfolio ? 'background:#fef3c7; border-bottom-color:#fde68a;' : ''}">
-            <h3 class="card-title">💎 Portfel inwestycyjny</h3>
+          <div class="card-header">
+            <h3 class="card-title">💎 Portfel inwestycyjny <span style="font-size:11px; color:#64748b; font-weight:500;">(auto z wpłat)</span></h3>
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               <span class="num" style="font-weight:800; color:#1d4ed8; margin-right:2px;">${C.fmt(portfolioTotal)}</span>
-              ${editSections.portfolio ? `
-                <button class="btn btn-sm btn-soft" onclick="BR_APP.cancelSectionEdit('portfolio')">Anuluj</button>
-                <button class="btn btn-sm btn-green" onclick="BR_APP.saveSectionEdit('portfolio')">💾 Zapisz</button>
-              ` : `
-                <button class="btn btn-sm btn-outline" onclick="BR_APP.startSectionEdit('portfolio')">✏️ Edytuj</button>
-                <button class="btn btn-sm btn-primary" onclick="BR_MODALS.openPortfolioItemModal()">+ Dodaj</button>
-              `}
+              <button class="btn btn-sm btn-outline" onclick="BR_MODALS.openPortfolioItemModal()">+ Instrument</button>
+              <button class="btn btn-sm btn-primary" onclick="BR_MODALS.openInvTxModal(null, { year: BR_APP.getYear(), month: BR_APP.getMonth() })">+ Wpłata</button>
             </div>
           </div>
           <div class="card-body no-pad">
             <table class="tbl">
               <tbody>
-                ${(inv.portfolio || []).length ? (inv.portfolio || []).map((item, idx) => `
-                  <tr>
+                ${compInv.portfolio.length ? compInv.portfolio.map((item, idx) => `
+                  <tr style="cursor:pointer;" title="Kliknij, aby dodać wpłatę/wypłatę dla ${C.escapeHtml(item.name)}"
+                    onclick="BR_MODALS.openInvTxModal(null, { instrumentId: '${C.escapeHtml(item.id)}', year: BR_APP.getYear(), month: BR_APP.getMonth() })">
                     <td>
                       <strong>${C.escapeHtml(item.name)}</strong>
                       <div style="font-size:11px; color:#64748b;">Grupa: ${C.escapeHtml(item.group)}</div>
                     </td>
                     <td class="r num" style="font-weight:700;">
-                      ${editSections.portfolio ? `
-                        <div style="display:inline-flex; align-items:center; gap:6px;">
-                          <input type="number" step="0.01" class="acc-input" data-edit-portfolio="${idx}" value="${Number(item.value) || 0}">
-                          <button class="btn btn-sm btn-soft" title="Usuń element" onclick="BR_APP.deletePortfolioItem(${idx})">×</button>
-                        </div>
-                      ` : C.fmt(item.value)}
+                      <div style="display:inline-flex; align-items:center; gap:6px;">
+                        <span>${C.fmt(item.currentValue)}</span>
+                        ${idx >= 6 ? `<button class="btn btn-sm btn-soft" title="Usuń element" onclick="event.stopPropagation(); BR_APP.deletePortfolioItem(${idx})">×</button>` : ''}
+                      </div>
                     </td>
                   </tr>
                 `).join('') : `
                   <tr>
                     <td colspan="2" style="text-align:center; color:#64748b; padding:16px;">
-                      Brak elementów w portfelu. Kliknij <strong>+ Dodaj</strong>, aby dodać instrument.
+                      Brak elementów w portfelu. Kliknij <strong>+ Instrument</strong>, aby dodać pozycję.
                     </td>
                   </tr>
                 `}
@@ -1065,38 +1068,29 @@ window.BR_APP = (() => {
         </div>
 
         <div class="card">
-          <div class="card-header" style="${editSections.savings ? 'background:#fef3c7; border-bottom-color:#fde68a;' : ''}">
-            <h3 class="card-title">🛡️ Oszczędności i Poduszka</h3>
+          <div class="card-header">
+            <h3 class="card-title">🛡️ Oszczędności i Poduszka <span style="font-size:11px; color:#64748b; font-weight:500;">(auto z wpłat)</span></h3>
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               <span class="num" style="font-weight:800; color:#059669; margin-right:2px;">${C.fmt(savingsTotal)}</span>
-              ${editSections.savings ? `
-                <button class="btn btn-sm btn-soft" onclick="BR_APP.cancelSectionEdit('savings')">Anuluj</button>
-                <button class="btn btn-sm btn-green" onclick="BR_APP.saveSectionEdit('savings')">💾 Zapisz</button>
-              ` : `
-                <button class="btn btn-sm btn-outline" onclick="BR_APP.startSectionEdit('savings')">✏️ Edytuj</button>
-              `}
+              <button class="btn btn-sm btn-outline" onclick="BR_APP.promptSavingsGoal()">🎯 Cel</button>
+              <button class="btn btn-sm btn-primary" onclick="BR_MODALS.openInvTxModal(null, { instrumentId: 'sav_acc', year: BR_APP.getYear(), month: BR_APP.getMonth() })">+ Wpłata</button>
             </div>
           </div>
           <div class="card-body">
             <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; margin-bottom:5px;">
               <span>Postęp celu poduszki (${savPct}%)</span>
-              <span>Cel: ${editSections.savings
-                ? `<input type="number" step="1000" class="acc-input" style="width:95px; padding:3px 6px;" data-edit-savgoal="1" value="${savGoal}">`
-                : `<strong>${C.fmtShort(savGoal)}</strong>`}</span>
+              <span>Cel: <strong>${C.fmtShort(savGoal)}</strong></span>
             </div>
             <div class="progress-track" style="margin-bottom:12px;">
               <div class="progress-fill" style="width:${savPct}%; background:#10b981;"></div>
             </div>
             <table class="tbl">
               <tbody>
-                ${(inv.savings || []).map((item, idx) => `
-                  <tr>
+                ${compInv.savings.map(item => `
+                  <tr style="cursor:pointer;" title="Kliknij, aby dodać wpłatę/wypłatę dla ${C.escapeHtml(item.name)}"
+                    onclick="BR_MODALS.openInvTxModal(null, { instrumentId: '${C.escapeHtml(item.id)}', year: BR_APP.getYear(), month: BR_APP.getMonth() })">
                     <td>${C.escapeHtml(item.name)}</td>
-                    <td class="r num" style="font-weight:700;">
-                      ${editSections.savings ? `
-                        <input type="number" step="0.01" class="acc-input" data-edit-savings="${idx}" value="${Number(item.value) || 0}">
-                      ` : C.fmt(item.value)}
-                    </td>
+                    <td class="r num" style="font-weight:700;">${C.fmt(item.currentValue)}</td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -1380,6 +1374,15 @@ window.BR_APP = (() => {
     S.updateInvestments(inv => { inv.savingsGoal = Math.max(1, parseFloat(val) || 30000); });
   }
 
+  function promptSavingsGoal() {
+    const cur = (S.getState().investments && S.getState().investments.savingsGoal) || 30000;
+    const val = prompt('Docelowa kwota poduszki finansowej (zł):', String(cur));
+    if (val === null) return;
+    const numVal = Math.max(1, parseFloat(String(val).replace(',', '.')) || 30000);
+    S.updateInvestments(inv => { inv.savingsGoal = numVal; });
+    M.toast('Zaktualizowano cel poduszki');
+  }
+
   function updateInvTarget(idx, val) {
     S.updateInvestments(inv => {
       if (inv.targets && inv.targets[idx]) inv.targets[idx].pct = Math.max(0, Math.min(100, parseFloat(val) || 0));
@@ -1586,6 +1589,7 @@ window.BR_APP = (() => {
     updateInvItem,
     deletePortfolioItem,
     updateSavingsGoal,
+    promptSavingsGoal,
     updateInvTarget,
     updateInvTargetGroup,
     editInvTx,

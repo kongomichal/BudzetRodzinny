@@ -413,16 +413,15 @@ window.BR_STORE = (() => {
       const md = getMonthData(year, monthId);
       budgets = md.budgets || makeDefaultBudgets();
       Object.values(budgets).forEach(v => { budgetTotal += Number(v) || 0; });
-      loansTotal = (md.loans || []).reduce((acc, l) => acc + (Number(l.amount) || 0), 0);
-      const a = md.accounts || {};
-      accountsTotal =
-        (Number(a.kontoBudzet) || 0) +
-        (Number(a.kontoOgolne) || 0) +
-        (Number(a.gotowka) || 0) +
-        (Number(a.inwestycje) || 0) +
-        (Number(a.oszczednosci) || 0) +
-        loansTotal;
-      openingBalance = Number(md.openingBalance) || 0;
+      const accBrk = getMonthAccountsBreakdown(year, monthId);
+      loansTotal = accBrk.loansTotal;
+      accountsTotal = accBrk.accountsTotal;
+      const prev = getPrevMonthKey(year, monthId);
+      const s = getState();
+      const prevBrk = (s.years && s.years[prev.year])
+        ? getMonthAccountsBreakdown(prev.year, prev.monthId)
+        : null;
+      openingBalance = (prevBrk && prevBrk.hasAnyActivity) ? prevBrk.accountsTotal : (Number(md.openingBalance) || 0);
       accountsDelta = accountsTotal - openingBalance;
       // Niezgodność = rzeczywista zmiana stanu kont minus bilans wpisanych operacji
       discrepancy = accountsDelta - balance;
@@ -433,7 +432,8 @@ window.BR_STORE = (() => {
       C.MONTHS.forEach(m => {
         const md = getMonthData(year, m.id);
         const ms = getMonthSummary(year, m.id);
-        if (ms.txCount > 0 || ms.accountsTotal > 0) {
+        const mBrk = getMonthAccountsBreakdown(year, m.id);
+        if (ms.txCount > 0 || mBrk.hasAnyActivity) {
           discrepancy += ms.discrepancy;
           const mBudgets = md.budgets || makeDefaultBudgets();
           C.EXPENSE_CATEGORIES.forEach(cat => {
@@ -444,6 +444,8 @@ window.BR_STORE = (() => {
         }
       });
     }
+
+    const curBrk = monthId !== 'ALL' ? getMonthAccountsBreakdown(year, monthId) : { inwestycje: 0, oszczednosci: 0 };
 
     return {
       txCount: txs.length,
@@ -458,8 +460,88 @@ window.BR_STORE = (() => {
       openingBalance,
       accountsTotal,
       loansTotal,
+      autoInwestycje: curBrk.inwestycje,
+      autoOszczednosci: curBrk.oszczednosci,
       accountsDelta,
       discrepancy
+    };
+  }
+
+  function isHistoricalImportTx(tx) {
+    if (!tx) return false;
+    if (tx.isHistoricalImport) return true;
+    if (String(tx.title || '').includes('(import 2026)')) return true;
+    if (/^invtx_00\d+$/.test(String(tx.id || ''))) return true;
+    return false;
+  }
+
+  function getComputedInvestments(upToYear, upToMonth = 'ALL') {
+    const s = getState();
+    const inv = s.investments || {};
+    const allTxs = inv.transactions || [];
+    const targetYm = (upToYear && upToMonth && upToMonth !== 'ALL')
+      ? `${upToYear}-${String(upToMonth).padStart(2, '0')}`
+      : (upToYear ? `${upToYear}-12` : null);
+
+    const deltaByInst = {};
+    allTxs.forEach(tx => {
+      if (isHistoricalImportTx(tx)) return;
+      const txY = String(tx.year || (tx.date ? tx.date.slice(0, 4) : '2026'));
+      const txM = String(tx.month || (tx.date ? tx.date.slice(5, 7) : '01')).padStart(2, '0');
+      const txYm = `${txY}-${txM}`;
+      if (!targetYm || txYm <= targetYm) {
+        const signed = tx.type === 'withdrawal' ? -Math.abs(Number(tx.amount) || 0) : Math.abs(Number(tx.amount) || 0);
+        deltaByInst[tx.instrumentId] = (deltaByInst[tx.instrumentId] || 0) + signed;
+      }
+    });
+
+    const portfolio = (inv.portfolio || []).map(p => {
+      const base = Number(p.value) || 0;
+      const currentValue = Number((base + (deltaByInst[p.id] || 0)).toFixed(2));
+      return { ...p, currentValue };
+    });
+
+    const savings = (inv.savings || []).map(sv => {
+      const base = Number(sv.value) || 0;
+      const currentValue = Number((base + (deltaByInst[sv.id] || 0)).toFixed(2));
+      return { ...sv, currentValue };
+    });
+
+    const portfolioTotal = Number(portfolio.reduce((a, b) => a + b.currentValue, 0).toFixed(2));
+    const savingsTotal = Number(savings.reduce((a, b) => a + b.currentValue, 0).toFixed(2));
+
+    return { portfolio, savings, portfolioTotal, savingsTotal };
+  }
+
+  function getMonthAccountsBreakdown(year, monthId) {
+    const md = getMonthData(year, monthId);
+    const a = md.accounts || {};
+    const ym = `${year}-${String(monthId).padStart(2, '0')}`;
+    let inwestycje = Number(a.inwestycje) || 0;
+    let oszczednosci = Number(a.oszczednosci) || 0;
+    if (ym >= '2026-11') {
+      const comp = getComputedInvestments(year, monthId);
+      inwestycje = comp.portfolioTotal;
+      oszczednosci = comp.savingsTotal;
+    }
+    const kontoBudzet = Number(a.kontoBudzet) || 0;
+    const kontoOgolne = Number(a.kontoOgolne) || 0;
+    const gotowka = Number(a.gotowka) || 0;
+    const loansTotal = (md.loans || []).reduce((acc, l) => acc + (Number(l.amount) || 0), 0);
+    const hasAnyActivity =
+      kontoBudzet !== 0 || kontoOgolne !== 0 || gotowka !== 0 || loansTotal !== 0 ||
+      Number(a.inwestycje) !== 0 || Number(a.oszczednosci) !== 0 ||
+      getYearData(year).transactions.some(t => t.month === monthId);
+    const accountsTotal = Number((kontoBudzet + kontoOgolne + gotowka + inwestycje + oszczednosci + loansTotal).toFixed(2));
+    return {
+      kontoBudzet,
+      kontoOgolne,
+      gotowka,
+      inwestycje,
+      oszczednosci,
+      loansTotal,
+      accountsTotal,
+      hasAnyActivity
     };
   }
 
@@ -788,6 +870,7 @@ window.BR_STORE = (() => {
     saveOccasion,
     deleteOccasion,
     updateInvestments,
+    getComputedInvestments,
     addInvestmentTx,
     updateInvestmentTx,
     deleteInvestmentTx,

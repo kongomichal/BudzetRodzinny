@@ -369,12 +369,19 @@ window.BR_MODALS = (() => {
     activeInvTxEditId = existingTx ? existingTx.id : null;
     invTxType = existingTx ? existingTx.type : (defaults.type || 'deposit');
 
-    const portfolio = (S.getState().investments && S.getState().investments.portfolio) || [];
+    const inv = S.getState().investments || {};
+    const portfolio = inv.portfolio || [];
+    const savings = inv.savings || [];
     const sel = document.getElementById('invTxInstrument');
     const selectedInst = existingTx ? existingTx.instrumentId : (defaults.instrumentId || (portfolio[0] && portfolio[0].id) || '');
-    sel.innerHTML = portfolio.map(p =>
-      `<option value="${C.escapeHtml(p.id)}" ${p.id === selectedInst ? 'selected' : ''}>${C.escapeHtml(p.name)}</option>`
-    ).join('');
+    sel.innerHTML = `
+      <optgroup label="💎 Portfel inwestycyjny">
+        ${portfolio.map(p => `<option value="${C.escapeHtml(p.id)}" ${p.id === selectedInst ? 'selected' : ''}>${C.escapeHtml(p.name)}</option>`).join('')}
+      </optgroup>
+      <optgroup label="🛡️ Oszczędności i Poduszka">
+        ${savings.map(sv => `<option value="${C.escapeHtml(sv.id)}" ${sv.id === selectedInst ? 'selected' : ''}>${C.escapeHtml(sv.name)}</option>`).join('')}
+      </optgroup>
+    `;
 
     document.getElementById('invTxModalTitle').textContent = existingTx ? 'Edytuj operację inwestycyjną' : 'Nowa operacja inwestycyjna';
     document.getElementById('invTxDeleteBtn').style.display = existingTx ? 'inline-flex' : 'none';
