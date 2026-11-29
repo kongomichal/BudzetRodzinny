@@ -208,10 +208,25 @@ window.BR_MODALS = (() => {
           <span>${C.escapeHtml(cat.label)}</span>
         </span>
         <input type="number" step="10" min="0" class="acc-input" data-budget-cat="${C.escapeHtml(cat.id)}"
-          value="${Number(md.budgets?.[cat.id]) || 0}">
+          value="${Number(md.budgets?.[cat.id]) || 0}" oninput="BR_MODALS.recalcBudgetsModalTotal()">
       </div>
-    `).join('');
+    `).join('') + `
+      <div style="display:flex; align-items:center; justify-content:space-between; padding:11px 12px; margin-top:10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px;">
+        <span style="font-weight:800; color:#1e3a8a;">SUMA BUDŻETU</span>
+        <span id="budgetsModalTotal" class="num" style="font-weight:900; font-size:15.5px; color:#1d4ed8;">0,00 zł</span>
+      </div>
+    `;
+    recalcBudgetsModalTotal();
     openModal('modalBudgets');
+  }
+
+  function recalcBudgetsModalTotal() {
+    let total = 0;
+    document.querySelectorAll('[data-budget-cat]').forEach(inp => {
+      total += Math.max(0, parseFloat(String(inp.value || '0').replace(',', '.')) || 0);
+    });
+    const el = document.getElementById('budgetsModalTotal');
+    if (el) el.textContent = C.fmt(total);
   }
 
   function saveBudgetsFromModal() {
@@ -483,6 +498,7 @@ window.BR_MODALS = (() => {
     openYearLobby,
     createNewYearFromLobby,
     openBudgetsModal,
+    recalcBudgetsModalTotal,
     saveBudgetsFromModal,
     openHistoricalModal,
     saveHistoricalFromModal,
