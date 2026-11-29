@@ -795,16 +795,65 @@ window.BR_STORE = (() => {
   }
 
   function getNetWorthSummary(year) {
+    const y = String(year);
     const s = getState();
-    const nw = s.netWorth[year] || makeDefaultNetWorthYear();
-    const assetsTotal = Object.values(nw.assets || {}).reduce((a, b) => a + (Number(b) || 0), 0);
-    const debtsTotal = Object.values(nw.debts || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+    const nw = s.netWorth[y] || makeDefaultNetWorthYear();
+    const assets = { ...(nw.assets || {}) };
+    const debts = { ...(nw.debts || {}) };
+    let autoKeys = [];
+
+    if (Number(y) >= 2026) {
+      autoKeys = ['bank', 'savings', 'cash', 'ike', 'crypto', 'bonds', 'metals', 'loans'];
+      const comp = getComputedInvestments(y, '12');
+
+      let latestBrk = null;
+      const monthIdsDesc = C.MONTHS.map(m => m.id).slice().reverse();
+      for (const mId of monthIdsDesc) {
+        const brk = getMonthAccountsBreakdown(y, mId);
+        if (brk.kontoBudzet !== 0 || brk.kontoOgolne !== 0 || brk.gotowka !== 0 || brk.loansTotal !== 0) {
+          latestBrk = brk;
+          break;
+        }
+      }
+
+      if (latestBrk) {
+        assets.bank = Number((latestBrk.kontoBudzet + latestBrk.kontoOgolne).toFixed(2));
+        assets.cash = Number(latestBrk.gotowka.toFixed(2));
+        assets.loans = Number(latestBrk.loansTotal.toFixed(2));
+      }
+
+      assets.savings = comp.savingsTotal;
+
+      let ikeSum = 0;
+      let cryptoSum = 0;
+      let bondsSum = 0;
+      let metalsSum = 0;
+
+      comp.portfolio.forEach(item => {
+        const val = Number(item.currentValue) || 0;
+        const g = String(item.group || '').toLowerCase();
+        const id = String(item.id || '');
+        if (id === 'inv_ike' || g.includes('ike')) ikeSum += val;
+        else if (id === 'inv_btc' || g.includes('krypto') || g.includes('btc')) cryptoSum += val;
+        else if (id === 'inv_bond10' || id === 'inv_bond3' || g.includes('oblig')) bondsSum += val;
+        else if (id === 'inv_gold' || id === 'inv_silver' || g.includes('krusz') || g.includes('metal')) metalsSum += val;
+      });
+
+      assets.ike = Number(ikeSum.toFixed(2));
+      assets.crypto = Number(cryptoSum.toFixed(2));
+      assets.bonds = Number(bondsSum.toFixed(2));
+      assets.metals = Number(metalsSum.toFixed(2));
+    }
+
+    const assetsTotal = Number(Object.values(assets).reduce((a, b) => a + (Number(b) || 0), 0).toFixed(2));
+    const debtsTotal = Number(Object.values(debts).reduce((a, b) => a + (Number(b) || 0), 0).toFixed(2));
     return {
-      assets: nw.assets || {},
-      debts: nw.debts || {},
+      assets,
+      debts,
+      autoKeys,
       assetsTotal,
       debtsTotal,
-      netWorth: assetsTotal - debtsTotal
+      netWorth: Number((assetsTotal - debtsTotal).toFixed(2))
     };
   }
 

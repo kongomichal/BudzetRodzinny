@@ -1177,16 +1177,22 @@ window.BR_APP = (() => {
               <div class="form-label">Aktywa (${currentYear}) — Suma: ${C.fmt(curNW.assetsTotal)}</div>
               <table class="tbl">
                 <tbody>
-                  ${C.NET_WORTH_ASSETS.map(a => `
-                    <tr>
-                      <td>${C.escapeHtml(a.label)}</td>
-                      <td class="r num" style="font-weight:700;">
-                        ${editSections.netWorth ? `
-                          <input type="number" step="0.01" class="acc-input" data-edit-nw-assets="${a.id}" value="${Number(curNW.assets[a.id]) || 0}">
-                        ` : C.fmt(curNW.assets[a.id])}
-                      </td>
-                    </tr>
-                  `).join('')}
+                  ${C.NET_WORTH_ASSETS.map(a => {
+                    const isAuto = (curNW.autoKeys || []).includes(a.id);
+                    return `
+                      <tr>
+                        <td>
+                          ${C.escapeHtml(a.label)}
+                          ${isAuto ? `<span style="font-size:11px; color:#64748b; margin-left:4px;">(auto)</span>` : ''}
+                        </td>
+                        <td class="r num" style="font-weight:700; ${isAuto ? 'color:#1d4ed8;' : ''}">
+                          ${editSections.netWorth && !isAuto ? `
+                            <input type="number" step="0.01" class="acc-input" data-edit-nw-assets="${a.id}" value="${Number(curNW.assets[a.id]) || 0}">
+                          ` : C.fmt(curNW.assets[a.id])}
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
                 </tbody>
               </table>
             </div>
