@@ -382,7 +382,6 @@ window.BR_APP = (() => {
           <h3 class="card-title">📊 Budżet kategorii — ${periodLabel}</h3>
           ${currentMonth !== 'ALL' ? `
             <div style="display:flex; gap:6px;">
-              <button class="btn btn-sm btn-outline" onclick="BR_APP.handleCopyBudgets()">📋 Z poprz. m-ca</button>
               <button class="btn btn-sm btn-primary" onclick="BR_MODALS.openBudgetsModal('${currentYear}','${currentMonth}')">✏️ Limity</button>
             </div>
           ` : ''}
@@ -1310,12 +1309,7 @@ window.BR_APP = (() => {
 
   function handleCarryForward() {
     const ok = S.carryForwardFromPrevMonth(currentYear, currentMonth);
-    M.toast(ok ? 'Przeniesiono stan kont i limity z poprzedniego miesiąca' : 'Brak danych w poprzednim miesiącu');
-  }
-
-  function handleCopyBudgets() {
-    const ok = S.copyBudgetsFromPrevMonth(currentYear, currentMonth);
-    M.toast(ok ? 'Skopiowano limity budżetu z poprzedniego miesiąca' : 'Brak danych w poprzednim miesiącu');
+    M.toast(ok ? 'Przeniesiono stan kont z poprzedniego miesiąca' : 'Brak danych w poprzednim miesiącu');
   }
 
   function updateOpeningBalance(val) {
@@ -1584,7 +1578,6 @@ window.BR_APP = (() => {
     editTx,
     deleteTx,
     handleCarryForward,
-    handleCopyBudgets,
     updateOpeningBalance,
     updateAccountField,
     handleToggleRecurring,

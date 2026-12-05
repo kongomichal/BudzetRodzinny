@@ -562,20 +562,8 @@ window.BR_STORE = (() => {
     const curMd = getMonthData(year, monthId);
 
     curMd.openingBalance = Number(prevSum.accountsTotal.toFixed(2));
-    curMd.budgets = clone(prevMd.budgets || makeDefaultBudgets());
     curMd.accounts = clone(prevMd.accounts || curMd.accounts);
     curMd.loans = clone(prevMd.loans || curMd.loans);
-    commit();
-    return true;
-  }
-
-  function copyBudgetsFromPrevMonth(year, monthId) {
-    const prev = getPrevMonthKey(year, monthId);
-    const s = getState();
-    if (!s.years[prev.year]) return false;
-    const prevMd = getMonthData(prev.year, prev.monthId);
-    const curMd = getMonthData(year, monthId);
-    curMd.budgets = clone(prevMd.budgets || makeDefaultBudgets());
     commit();
     return true;
   }
@@ -908,7 +896,6 @@ window.BR_STORE = (() => {
     saveHistoricalMonthTotals,
     getMonthSummary,
     carryForwardFromPrevMonth,
-    copyBudgetsFromPrevMonth,
     updateMonthBudgets,
     updateMonthAccounts,
     saveLoan,
