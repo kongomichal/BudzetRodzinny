@@ -289,7 +289,7 @@ window.BR_STORE = (() => {
       type: tx.type === 'income' ? 'income' : 'expense',
       category: tx.category,
       title: (tx.title || '').trim() || tx.category,
-      amount: Math.abs(Number(tx.amount) || 0),
+      amount: Number(tx.amount) || 0,
       author: tx.author || getActiveDeviceUser(),
       isSummary: !!tx.isSummary,
       createdAt: Date.now()
@@ -311,7 +311,7 @@ window.BR_STORE = (() => {
       ...patch,
       date: nextDate,
       month: patch.month || (nextDate ? nextDate.slice(5, 7) : prev.month),
-      amount: Math.abs(Number(patch.amount !== undefined ? patch.amount : prev.amount) || 0)
+      amount: Number(patch.amount !== undefined ? patch.amount : prev.amount) || 0
     };
     commit();
   }

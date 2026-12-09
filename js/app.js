@@ -404,6 +404,8 @@ window.BR_APP = (() => {
   function renderTxRow(tx) {
     const meta = C.getCategoryMeta(tx.category, tx.type);
     const authorCls = tx.author === 'Julia' ? 'julia' : '';
+    const signedDisplay = tx.type === 'income' ? Number(tx.amount) : -Number(tx.amount);
+    const amtCls = signedDisplay >= 0 ? 'income' : 'expense';
     return `
       <div class="tx-item" onclick="BR_APP.editTx('${tx.id}')">
         <div class="tx-left">
@@ -419,8 +421,8 @@ window.BR_APP = (() => {
           </div>
         </div>
         <div class="tx-right">
-          <div class="tx-amount num ${tx.type}">
-            ${C.fmt(tx.type === 'income' ? tx.amount : -tx.amount, true)}
+          <div class="tx-amount num ${amtCls}">
+            ${C.fmt(signedDisplay, true)}
           </div>
           <div class="tx-actions">
             <button type="button" class="tx-act-btn" title="Edytuj operację"

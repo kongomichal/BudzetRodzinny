@@ -107,11 +107,25 @@ window.BR_MODALS = (() => {
     dl.innerHTML = titles.map(t => `<option value="${C.escapeHtml(t)}"></option>`).join('');
   }
 
+  function toggleTxAmountSign() {
+    const el = document.getElementById('txAmount');
+    if (!el) return;
+    const raw = String(el.value || '').trim().replace(',', '.');
+    if (!raw) {
+      el.value = '-';
+    } else if (raw.startsWith('-')) {
+      el.value = raw.slice(1);
+    } else {
+      el.value = '-' + raw;
+    }
+    el.focus();
+  }
+
   function saveTxFromModal() {
-    const amountRaw = String(document.getElementById('txAmount').value || '').replace(',', '.');
+    const amountRaw = String(document.getElementById('txAmount').value || '').replace(/\s+/g, '').replace(',', '.');
     const amount = parseFloat(amountRaw);
-    if (!amount || amount <= 0) {
-      toast('Wpisz poprawną kwotę większą od 0');
+    if (!Number.isFinite(amount) || amount === 0) {
+      toast('Wpisz poprawną kwotę różną od 0 (np. 100 lub -100 dla zwrotu)');
       document.getElementById('txAmount').focus();
       return;
     }
@@ -500,6 +514,7 @@ window.BR_MODALS = (() => {
     openTxModal,
     setTxType,
     selectTxCategory,
+    toggleTxAmountSign,
     saveTxFromModal,
     deleteTxFromModal,
     openYearLobby,
