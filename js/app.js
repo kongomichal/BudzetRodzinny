@@ -471,6 +471,58 @@ window.BR_APP = (() => {
     const filteredSum = list.reduce((acc, t) => acc + (t.type === 'income' ? t.amount : -t.amount), 0);
     const allCats = [...C.EXPENSE_CATEGORIES, ...C.INCOME_CATEGORIES];
 
+    // Separatory zamkniętych tygodni w Rejestrze (dla pojedynczego miesiąca)
+    let ledgerRowsHtml = '';
+    if (!list.length) {
+      ledgerRowsHtml = '<div class="empty-state">Brak operacji pasujących do filtrów.</div>';
+    } else if (currentMonth !== 'ALL') {
+      const weeklyRec = S.getWeeklyReconciliation(currentYear, currentMonth);
+      const closedCheckpoints = weeklyRec.weeks
+        .map((w, idx) => ({ ...w, nextLabel: weeklyRec.weeks[idx + 1]?.label || null }))
+        .filter(w => w.status === 'closed' && w.closedAt)
+        .sort((a, b) => b.closedAt - a.closedAt); // od najnowszego zamknięcia w dół
+
+      if (!closedCheckpoints.length) {
+        ledgerRowsHtml = list.map(renderTxRow).join('');
+      } else {
+        const renderWeekDivider = (cp) => {
+          const abs = Math.abs(cp.discrepancy || 0);
+          const discCol = abs < 1 ? '#059669' : (abs < 100 ? '#d97706' : '#dc2626');
+          const nextTxt = cp.nextLabel ? `↑ Otwarty: <strong>${cp.nextLabel}</strong>` : '↑ Po zamknięciu';
+          return `
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:9px 14px; background:linear-gradient(90deg, #eff6ff 0%, #f8fafc 100%); border-top:2px solid #3b82f6; border-bottom:1px solid #cbd5e1; font-size:11.5px;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; color:#1e3a8a;">
+                <span style="font-weight:800;">🔒 Zamknięty ${cp.label} (${cp.rangeLabel})</span>
+                <span style="color:#64748b;">•</span>
+                <span style="color:#2563eb; font-weight:700;">${nextTxt}</span>
+              </div>
+              <div class="num" style="font-weight:800; color:${discCol};">
+                Niezgodność ${cp.label}: ${C.fmt(cp.discrepancy, true)}
+              </div>
+            </div>
+          `;
+        };
+
+        let cpIdx = 0;
+        const parts = [];
+        list.forEach(tx => {
+          const txTs = tx.createdAt || 0;
+          while (cpIdx < closedCheckpoints.length && txTs <= closedCheckpoints[cpIdx].closedAt) {
+            parts.push(renderWeekDivider(closedCheckpoints[cpIdx]));
+            cpIdx++;
+          }
+          parts.push(renderTxRow(tx));
+        });
+        while (cpIdx < closedCheckpoints.length) {
+          parts.push(renderWeekDivider(closedCheckpoints[cpIdx]));
+          cpIdx++;
+        }
+        ledgerRowsHtml = parts.join('');
+      }
+    } else {
+      ledgerRowsHtml = list.map(renderTxRow).join('');
+    }
+
     return `
       <div class="card">
         <div class="card-header">
@@ -505,7 +557,7 @@ window.BR_APP = (() => {
           </div>
         </div>
         <div style="border-top:1px solid #e2e8f0;">
-          ${list.length ? list.map(renderTxRow).join('') : '<div class="empty-state">Brak operacji pasujących do filtrów.</div>'}
+          ${ledgerRowsHtml}
         </div>
       </div>
     `;

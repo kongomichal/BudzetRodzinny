@@ -753,6 +753,7 @@ window.BR_STORE = (() => {
         const discrepancy = Number((accountsDelta - txBalanceDelta).toFixed(2));
         const endLabel = fmtShortDayMonth(entry.closedDate, padM);
         const rangeLabel = entry.rangeLabel || `${prevDateLabel}–${endLabel}`;
+        const closedAt = entry.closedAt || md.weeklyReconUpdatedAt || null;
 
         prevAcc = closingAccounts;
         prevBal = closingTxBalance;
@@ -766,6 +767,7 @@ window.BR_STORE = (() => {
           status: 'closed',
           rangeLabel,
           closedDate: entry.closedDate || null,
+          closedAt,
           closingAccounts,
           closingTxBalance,
           accountsDelta,
@@ -845,6 +847,7 @@ window.BR_STORE = (() => {
       closingAccounts: Number(sum.accountsTotal.toFixed(2)),
       closingTxBalance: Number(sum.balance.toFixed(2)),
       closedDate: todayIso,
+      closedAt: Date.now(),
       rangeLabel: `${rec.live.fromLabel}–${endLabel}`
     };
 
