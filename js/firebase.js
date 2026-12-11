@@ -173,9 +173,9 @@ window.BR_CLOUD = (() => {
     });
   }
 
-  async function pushState(state) {
+  async function pushState(state, opts = {}) {
     if (!db || !currentUser || isApplyingRemote) return;
-    if (state && state.isDemo) return;
+    if (state && state.isDemo && !opts.forceReplace) return;
     pendingWritesCount++;
     emit({
       mode: 'firebase',
@@ -185,16 +185,53 @@ window.BR_CLOUD = (() => {
     });
     try {
       const docPath = window.FIREBASE_FAMILY_DOC || 'families/kubala_budget';
-      const cleanPayload = JSON.parse(JSON.stringify(state));
+      const ref = db.doc(docPath);
+      const localClean = JSON.parse(JSON.stringify(state));
       const writeId = `${CLIENT_ID}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       lastSentWriteId = writeId;
-      await db.doc(docPath).set({
-        payload: cleanPayload,
-        updatedAt: cleanPayload.updatedAt || Date.now(),
-        updatedBy: currentUser.email,
-        lastWriteId: writeId,
-        serverAt: window.firebase.firestore.FieldValue.serverTimestamp()
-      });
+
+      let finalPayload = localClean;
+
+      if (opts.forceReplace) {
+        await ref.set({
+          payload: localClean,
+          updatedAt: localClean.updatedAt || Date.now(),
+          updatedBy: currentUser.email,
+          lastWriteId: writeId,
+          serverAt: window.firebase.firestore.FieldValue.serverTimestamp()
+        });
+      } else {
+        // Atomowa transakcja Firestore: najpierw odczytaj aktualny stan z serwera i SCAL (nie nadpisuj!)
+        finalPayload = await db.runTransaction(async (transaction) => {
+          const snap = await transaction.get(ref);
+          let merged = localClean;
+          if (snap.exists) {
+            const srvData = snap.data();
+            if (srvData && srvData.payload && window.BR_STORE && typeof window.BR_STORE.mergeStates === 'function') {
+              merged = window.BR_STORE.mergeStates(srvData.payload, localClean);
+            }
+          }
+          transaction.set(ref, {
+            payload: merged,
+            updatedAt: merged.updatedAt || Date.now(),
+            updatedBy: currentUser.email,
+            lastWriteId: writeId,
+            serverAt: window.firebase.firestore.FieldValue.serverTimestamp()
+          });
+          return merged;
+        });
+
+        // Zastosuj scalony wynik również lokalnie (jeśli drugi telefon coś dopisał w międzyczasie)
+        if (activeOnRemote && finalPayload) {
+          isApplyingRemote = true;
+          try {
+            activeOnRemote(finalPayload, finalPayload.updatedAt || Date.now(), true);
+          } finally {
+            isApplyingRemote = false;
+          }
+        }
+      }
+
       emit({
         mode: 'firebase',
         loggedIn: true,

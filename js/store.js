@@ -201,13 +201,120 @@ window.BR_STORE = (() => {
     }
   }
 
-  function commit() {
+  function commit(forceReplace = false) {
     state.updatedAt = Date.now();
     saveLocalOnly();
     if (window.BR_CLOUD) {
-      window.BR_CLOUD.pushState(state);
+      window.BR_CLOUD.pushState(state, { forceReplace });
     }
     notify();
+  }
+
+  function mergeById(serverArr, localArr, deletedMap) {
+    const map = new Map();
+    (serverArr || []).forEach(item => {
+      if (item && item.id && !deletedMap[item.id]) {
+        map.set(item.id, item);
+      }
+    });
+    (localArr || []).forEach(item => {
+      if (!item || !item.id || deletedMap[item.id]) return;
+      const prev = map.get(item.id);
+      if (!prev) {
+        map.set(item.id, item);
+      } else {
+        const localTs = item.updatedAt || item.createdAt || 0;
+        const serverTs = prev.updatedAt || prev.createdAt || 0;
+        if (localTs >= serverTs) {
+          map.set(item.id, item);
+        }
+      }
+    });
+    return Array.from(map.values());
+  }
+
+  function mergeStates(serverState, localState) {
+    if (!serverState || !serverState.years) return clone(localState);
+    if (!localState || !localState.years || localState.isDemo) return clone(serverState);
+
+    const deletedTxIds = { ...(serverState.deletedTxIds || {}), ...(localState.deletedTxIds || {}) };
+    const deletedInvTxIds = { ...(serverState.deletedInvTxIds || {}), ...(localState.deletedInvTxIds || {}) };
+
+    const merged = clone(serverState);
+    merged.version = localState.version || serverState.version || C.APP_VERSION;
+    merged.updatedAt = Math.max(Number(serverState.updatedAt) || 0, Number(localState.updatedAt) || 0, Date.now());
+    merged.isDemo = false;
+    merged.deletedTxIds = deletedTxIds;
+    merged.deletedInvTxIds = deletedInvTxIds;
+
+    // 1. Lata, transakcje oraz dane miesięczne (konta, budżety, pożyczki, stałe)
+    const allYears = new Set([...Object.keys(serverState.years || {}), ...Object.keys(localState.years || {})]);
+    merged.years = {};
+    allYears.forEach(y => {
+      const sy = serverState.years?.[y];
+      const ly = localState.years?.[y];
+      if (!sy) { merged.years[y] = clone(ly); return; }
+      if (!ly) { merged.years[y] = clone(sy); return; }
+
+      const mergedMonths = {};
+      C.MONTHS.forEach(m => {
+        const sm = sy.months?.[m.id] || makeDefaultMonthData(0);
+        const lm = ly.months?.[m.id] || makeDefaultMonthData(0);
+        const out = clone(sm);
+
+        if ((lm.accountsUpdatedAt || 0) > (sm.accountsUpdatedAt || 0)) {
+          out.accounts = clone(lm.accounts);
+          out.openingBalance = lm.openingBalance;
+          out.accountsUpdatedAt = lm.accountsUpdatedAt;
+        }
+        if ((lm.budgetsUpdatedAt || 0) > (sm.budgetsUpdatedAt || 0)) {
+          out.budgets = clone(lm.budgets);
+          out.budgetsUpdatedAt = lm.budgetsUpdatedAt;
+        }
+        if ((lm.loansUpdatedAt || 0) > (sm.loansUpdatedAt || 0)) {
+          out.loans = clone(lm.loans);
+          out.loansUpdatedAt = lm.loansUpdatedAt;
+        }
+
+        const pr = { ...(sm.paidRecurring || {}), ...(lm.paidRecurring || {}) };
+        Object.keys(pr).forEach(recId => {
+          if (typeof pr[recId] === 'string' && deletedTxIds[pr[recId]]) {
+            delete pr[recId];
+          }
+        });
+        out.paidRecurring = pr;
+        mergedMonths[m.id] = out;
+      });
+
+      merged.years[y] = {
+        year: String(y),
+        months: mergedMonths,
+        transactions: mergeById(sy.transactions, ly.transactions, deletedTxIds)
+      };
+    });
+
+    // 2. Inwestycje i transakcje inwestycyjne
+    const sInv = serverState.investments || clone(C.DEFAULT_INVESTMENTS);
+    const lInv = localState.investments || clone(C.DEFAULT_INVESTMENTS);
+    const useLocalInvMeta = (lInv.metaUpdatedAt || 0) > (sInv.metaUpdatedAt || 0);
+    merged.investments = clone(useLocalInvMeta ? lInv : sInv);
+    merged.investments.transactions = mergeById(sInv.transactions, lInv.transactions, deletedInvTxIds);
+
+    // 3. Stałe wydatki, okoliczności, wartość netto
+    if ((localState.recurringUpdatedAt || 0) > (serverState.recurringUpdatedAt || 0)) {
+      merged.recurring = clone(localState.recurring);
+      merged.recurringUpdatedAt = localState.recurringUpdatedAt;
+    }
+    if ((localState.occasionsUpdatedAt || 0) > (serverState.occasionsUpdatedAt || 0)) {
+      merged.occasions = clone(localState.occasions);
+      merged.occasionsUpdatedAt = localState.occasionsUpdatedAt;
+    }
+    if ((localState.netWorthUpdatedAt || 0) > (serverState.netWorthUpdatedAt || 0)) {
+      merged.netWorth = clone(localState.netWorth);
+      merged.netWorthUpdatedAt = localState.netWorthUpdatedAt;
+    }
+
+    return merged;
   }
 
   function applyRemoteState(remotePayload, remoteUpdatedAt, forceFromServer = false) {
@@ -292,7 +399,8 @@ window.BR_STORE = (() => {
       amount: Number(tx.amount) || 0,
       author: tx.author || getActiveDeviceUser(),
       isSummary: !!tx.isSummary,
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      updatedAt: Date.now()
     };
     yd.transactions.unshift(item);
     state.isDemo = false;
@@ -311,7 +419,8 @@ window.BR_STORE = (() => {
       ...patch,
       date: nextDate,
       month: patch.month || (nextDate ? nextDate.slice(5, 7) : prev.month),
-      amount: Number(patch.amount !== undefined ? patch.amount : prev.amount) || 0
+      amount: Number(patch.amount !== undefined ? patch.amount : prev.amount) || 0,
+      updatedAt: Date.now()
     };
     commit();
   }
@@ -319,6 +428,8 @@ window.BR_STORE = (() => {
   function deleteTransaction(year, txId) {
     const yd = getYearData(year);
     yd.transactions = yd.transactions.filter(t => t.id !== txId);
+    if (!state.deletedTxIds) state.deletedTxIds = {};
+    state.deletedTxIds[txId] = Date.now();
     // Odznacz również jeśli było powiązane ze stałym kosztem
     Object.values(yd.months).forEach(m => {
       if (m.paidRecurring) {
@@ -563,7 +674,9 @@ window.BR_STORE = (() => {
 
     curMd.openingBalance = Number(prevSum.accountsTotal.toFixed(2));
     curMd.accounts = clone(prevMd.accounts || curMd.accounts);
+    curMd.accountsUpdatedAt = Date.now();
     curMd.loans = clone(prevMd.loans || curMd.loans);
+    curMd.loansUpdatedAt = Date.now();
     commit();
     return true;
   }
@@ -572,6 +685,7 @@ window.BR_STORE = (() => {
   function updateMonthBudgets(year, monthId, budgetsMap) {
     const md = getMonthData(year, monthId);
     md.budgets = { ...md.budgets, ...budgetsMap };
+    md.budgetsUpdatedAt = Date.now();
     commit();
   }
 
@@ -579,6 +693,7 @@ window.BR_STORE = (() => {
     const md = getMonthData(year, monthId);
     if (openingBalance !== undefined) md.openingBalance = Number(openingBalance) || 0;
     if (accountsPatch) md.accounts = { ...md.accounts, ...accountsPatch };
+    md.accountsUpdatedAt = Date.now();
     commit();
   }
 
@@ -591,12 +706,14 @@ window.BR_STORE = (() => {
     } else {
       md.loans.push({ id: C.uid('loan'), name: loan.name.trim(), amount: Number(loan.amount) || 0 });
     }
+    md.loansUpdatedAt = Date.now();
     commit();
   }
 
   function deleteLoan(year, monthId, loanId) {
     const md = getMonthData(year, monthId);
     md.loans = (md.loans || []).filter(l => l.id !== loanId);
+    md.loansUpdatedAt = Date.now();
     commit();
   }
 
@@ -614,12 +731,14 @@ window.BR_STORE = (() => {
         day: Number(item.day) || 1
       });
     }
+    s.recurringUpdatedAt = Date.now();
     commit();
   }
 
   function deleteRecurring(recId) {
     const s = getState();
     s.recurring = s.recurring.filter(r => r.id !== recId);
+    s.recurringUpdatedAt = Date.now();
     commit();
   }
 
@@ -636,6 +755,8 @@ window.BR_STORE = (() => {
       const yd = getYearData(year);
       if (typeof txId === 'string' && txId.length > 0) {
         yd.transactions = yd.transactions.filter(t => t.id !== txId);
+        if (!s.deletedTxIds) s.deletedTxIds = {};
+        s.deletedTxIds[txId] = Date.now();
       }
       commit();
       return { paid: false, rec };
@@ -654,7 +775,8 @@ window.BR_STORE = (() => {
           amount: Math.abs(Number(rec.amount) || 0),
           author: getActiveDeviceUser(),
           isSummary: false,
-          createdAt: Date.now()
+          createdAt: Date.now(),
+          updatedAt: Date.now()
         };
         yd.transactions.unshift(item);
         md.paidRecurring[recId] = item.id;
@@ -677,12 +799,14 @@ window.BR_STORE = (() => {
     } else {
       s.occasions.push({ id: C.uid('occ'), name: item.name.trim(), amount: Number(item.amount) || 0 });
     }
+    s.occasionsUpdatedAt = Date.now();
     commit();
   }
 
   function deleteOccasion(occId) {
     const s = getState();
     s.occasions = s.occasions.filter(o => o.id !== occId);
+    s.occasionsUpdatedAt = Date.now();
     commit();
   }
 
@@ -690,6 +814,7 @@ window.BR_STORE = (() => {
   function updateInvestments(mutator) {
     const s = getState();
     mutator(s.investments);
+    s.investments.metaUpdatedAt = Date.now();
     commit();
   }
 
@@ -706,7 +831,9 @@ window.BR_STORE = (() => {
       type: tx.type === 'withdrawal' ? 'withdrawal' : 'deposit',
       amount: Math.abs(Number(tx.amount) || 0),
       title: (tx.title || '').trim() || (tx.type === 'withdrawal' ? 'Wypłata inwestycyjna' : 'Wpłata inwestycyjna'),
-      author: tx.author || getActiveDeviceUser()
+      author: tx.author || getActiveDeviceUser(),
+      createdAt: Date.now(),
+      updatedAt: Date.now()
     };
     s.investments.transactions.unshift(item);
     s.isDemo = false;
@@ -728,7 +855,8 @@ window.BR_STORE = (() => {
       year: nextDate ? nextDate.slice(0, 4) : prev.year,
       month: nextDate ? nextDate.slice(5, 7) : prev.month,
       type: (patch.type || prev.type) === 'withdrawal' ? 'withdrawal' : 'deposit',
-      amount: Math.abs(Number(patch.amount !== undefined ? patch.amount : prev.amount) || 0)
+      amount: Math.abs(Number(patch.amount !== undefined ? patch.amount : prev.amount) || 0),
+      updatedAt: Date.now()
     };
     commit();
   }
@@ -736,6 +864,8 @@ window.BR_STORE = (() => {
   function deleteInvestmentTx(txId) {
     const s = getState();
     s.investments.transactions = (s.investments.transactions || []).filter(t => t.id !== txId);
+    if (!s.deletedInvTxIds) s.deletedInvTxIds = {};
+    s.deletedInvTxIds[txId] = Date.now();
     commit();
   }
 
@@ -771,6 +901,7 @@ window.BR_STORE = (() => {
     const s = getState();
     if (!s.netWorth[year]) s.netWorth[year] = makeDefaultNetWorthYear();
     s.netWorth[year][kind][key] = Number(value) || 0;
+    s.netWorthUpdatedAt = Date.now();
     commit();
   }
 
@@ -779,6 +910,7 @@ window.BR_STORE = (() => {
     if (!s.netWorth[year]) s.netWorth[year] = makeDefaultNetWorthYear();
     if (assetsMap) s.netWorth[year].assets = { ...s.netWorth[year].assets, ...assetsMap };
     if (debtsMap) s.netWorth[year].debts = { ...s.netWorth[year].debts, ...debtsMap };
+    s.netWorthUpdatedAt = Date.now();
     commit();
   }
 
@@ -854,17 +986,17 @@ window.BR_STORE = (() => {
     const parsed = JSON.parse(jsonStr);
     if (!parsed || !parsed.years) throw new Error('Nieprawidłowy format pliku JSON.');
     state = parsed;
-    commit();
+    commit(true);
   }
 
   function resetToEmpty() {
     state = createStarterState(false);
-    commit();
+    commit(true);
   }
 
   function resetToDemo() {
     state = createStarterState(true);
-    commit();
+    commit(true);
   }
 
   // Podpowiedzi nazw dla autouzupełniania
@@ -883,6 +1015,7 @@ window.BR_STORE = (() => {
     load,
     getState,
     subscribe,
+    mergeStates,
     applyRemoteState,
     getActiveDeviceUser,
     setActiveDeviceUser,
