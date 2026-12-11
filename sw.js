@@ -1,4 +1,4 @@
-const CACHE_NAME = 'budzet-rodzinny-v2.2';
+const CACHE_NAME = 'budzet-rodzinny-v2.3';
 const ASSETS = [
   './',
   './index.html',

@@ -201,8 +201,22 @@ window.BR_STORE = (() => {
     }
   }
 
+  const PENDING_SYNC_KEY = 'budzet_rodzinny_pending_sync_v1';
+
+  function hasPendingLocalSync() {
+    return localStorage.getItem(PENDING_SYNC_KEY) === '1';
+  }
+
+  function setPendingLocalSync(flag) {
+    try {
+      if (flag) localStorage.setItem(PENDING_SYNC_KEY, '1');
+      else localStorage.removeItem(PENDING_SYNC_KEY);
+    } catch (e) {}
+  }
+
   function commit(forceReplace = false) {
     state.updatedAt = Date.now();
+    setPendingLocalSync(true);
     saveLocalOnly();
     if (window.BR_CLOUD) {
       window.BR_CLOUD.pushState(state, { forceReplace });
@@ -321,6 +335,16 @@ window.BR_STORE = (() => {
     if (!remotePayload || !remotePayload.years) return;
     const remoteTs = remoteUpdatedAt || remotePayload.updatedAt || 0;
     const localTs = (state && state.updatedAt) || 0;
+    // Jeśli telefon ma niewysłane zmiany offline, SCAL je z serwerem i wyślij ponownie — nigdy nie kasuj!
+    if (state && !state.isDemo && hasPendingLocalSync()) {
+      state = mergeStates(remotePayload, state);
+      saveLocalOnly();
+      notify();
+      if (window.BR_CLOUD) {
+        window.BR_CLOUD.pushState(state, { forceReplace: false });
+      }
+      return;
+    }
     // Zawsze zastosuj świeży stan z serwera (omija różnice zegarów między telefonami) oraz nadpisz demo
     if (forceFromServer || !state || state.isDemo || (!remotePayload.isDemo && remoteTs >= localTs)) {
       state = remotePayload;
@@ -1016,6 +1040,7 @@ window.BR_STORE = (() => {
     getState,
     subscribe,
     mergeStates,
+    setPendingLocalSync,
     applyRemoteState,
     getActiveDeviceUser,
     setActiveDeviceUser,

@@ -222,6 +222,9 @@ window.BR_CLOUD = (() => {
         });
 
         // Zastosuj scalony wynik również lokalnie (jeśli drugi telefon coś dopisał w międzyczasie)
+        if (window.BR_STORE && typeof window.BR_STORE.setPendingLocalSync === 'function') {
+          window.BR_STORE.setPendingLocalSync(false);
+        }
         if (activeOnRemote && finalPayload) {
           isApplyingRemote = true;
           try {
@@ -230,6 +233,10 @@ window.BR_CLOUD = (() => {
             isApplyingRemote = false;
           }
         }
+      }
+
+      if (opts.forceReplace && window.BR_STORE && typeof window.BR_STORE.setPendingLocalSync === 'function') {
+        window.BR_STORE.setPendingLocalSync(false);
       }
 
       emit({
