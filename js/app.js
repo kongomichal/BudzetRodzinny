@@ -21,6 +21,7 @@ window.BR_APP = (() => {
   // Tryby edycji sekcji (domyślnie wszystkie pola są tylko do odczytu)
   const editSections = {
     accounts: false,
+    weeklyRecon: false,
     portfolio: false,
     savings: false,
     targets: false,
@@ -537,6 +538,7 @@ window.BR_APP = (() => {
 
     const reconAbs = Math.abs(sum.discrepancy);
     const reconCls = reconAbs < 1 ? 'ok' : (reconAbs < 100 ? 'warn' : 'bad');
+    const weeklyRecon = S.getWeeklyReconciliation(currentYear, currentMonth);
 
     const recurringHtml = (st.recurring || []).map(rec => {
       const isPaid = !!(md.paidRecurring && md.paidRecurring[rec.id]);
@@ -633,30 +635,85 @@ window.BR_APP = (() => {
             </div>
           </div>
 
-          <!-- Matematyka niezgodności (jak w KPiR) -->
+          <!-- Kontrola niezgodności (Tygodniowa — 5 kolumn + podsumowanie miesiąca) -->
           <div class="card">
-            <div class="card-header">
-              <h3 class="card-title">⚖️ Kontrola niezgodności (Matematyka)</h3>
+            <div class="card-header" style="${editSections.weeklyRecon ? 'background:#fef3c7; border-bottom-color:#fde68a;' : ''}">
+              <h3 class="card-title">⚖️ Niezgodność tygodniowa — ${mName}</h3>
+              <div style="display:flex; gap:6px;">
+                ${editSections.weeklyRecon ? `
+                  <button class="btn btn-sm btn-soft" onclick="BR_APP.cancelSectionEdit('weeklyRecon')">Anuluj</button>
+                  <button class="btn btn-sm btn-green" onclick="BR_APP.saveSectionEdit('weeklyRecon')">💾 Zapisz</button>
+                ` : `
+                  <button class="btn btn-sm btn-outline" onclick="BR_APP.startSectionEdit('weeklyRecon')">✏️ Edytuj</button>
+                `}
+              </div>
             </div>
             <div class="card-body no-pad">
-              <table class="tbl">
-                <tbody>
-                  <tr>
-                    <td>Zmiana stanu kont (teraz − początek)</td>
-                    <td class="r num" style="font-weight:700;">${C.fmt(sum.accountsDelta, true)}</td>
-                  </tr>
-                  <tr>
-                    <td>Bilans operacji (dochody − wydatki)</td>
-                    <td class="r num" style="font-weight:700;">${C.fmt(sum.balance, true)}</td>
-                  </tr>
-                  <tr class="total-row" style="background:${reconCls === 'ok' ? '#ecfdf5' : (reconCls === 'warn' ? '#fffbeb' : '#fef2f2')};">
-                    <td>NIEZGODNOŚĆ W MIESIĄCU</td>
-                    <td class="r num" style="color:${reconCls === 'ok' ? '#059669' : (reconCls === 'warn' ? '#d97706' : '#dc2626')};">
-                      ${C.fmt(sum.discrepancy, true)}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+              <div class="table-scroll">
+                <table class="tbl" style="min-width:520px;">
+                  <thead>
+                    <tr>
+                      <th style="width:128px;">Pozycja</th>
+                      ${weeklyRecon.map(w => `
+                        <th class="r">
+                          <div>${w.label}</div>
+                          <div style="font-size:9.5px; font-weight:600; opacity:0.75; text-transform:none;">dni ${w.range}</div>
+                        </th>
+                      `).join('')}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td style="font-size:11.5px; font-weight:700;">Bilans operacji</td>
+                      ${weeklyRecon.map(w => `
+                        <td class="r num" style="font-size:11.5px; color:${w.txCount === 0 ? '#94a3b8' : (w.weekBalance >= 0 ? '#059669' : '#0f172a')};">
+                          ${w.txCount > 0 ? C.fmtShort(w.weekBalance) : '—'}
+                        </td>
+                      `).join('')}
+                    </tr>
+                    <tr>
+                      <td style="font-size:11.5px; font-weight:700;">Stan kont (koniec)</td>
+                      ${weeklyRecon.map(w => `
+                        <td class="r num" style="font-size:11.5px;">
+                          ${editSections.weeklyRecon ? `
+                            <input type="number" step="0.01" class="acc-input" style="width:76px; padding:4px 5px; font-size:11px;"
+                              placeholder="auto" data-edit-week-acc="${w.key}"
+                              value="${w.closingAccounts !== null ? w.closingAccounts : ''}">
+                          ` : (w.closingAccounts !== null
+                            ? `<strong>${C.fmtShort(w.closingAccounts)}</strong>`
+                            : `<button type="button" class="btn btn-sm btn-soft" style="padding:2px 6px; font-size:10px;" title="Zapisz bieżącą sumę kont (${C.fmt(sum.accountsTotal)}) jako koniec ${w.label}" onclick="BR_APP.snapshotWeek('${w.key}')">📸 Zapisz</button>`)}
+                        </td>
+                      `).join('')}
+                    </tr>
+                    <tr class="total-row">
+                      <td style="font-size:11.5px;">NIEZGODNOŚĆ</td>
+                      ${weeklyRecon.map(w => {
+                        if (editSections.weeklyRecon) {
+                          return `
+                            <td class="r">
+                              <input type="number" step="0.01" class="acc-input" style="width:76px; padding:4px 5px; font-size:11px;"
+                                placeholder="ręcznie" data-edit-week-man="${w.key}"
+                                value="${w.manualDiscrepancy !== null ? w.manualDiscrepancy : ''}">
+                            </td>
+                          `;
+                        }
+                        if (w.discrepancy === null) {
+                          return `<td class="r num" style="color:#94a3b8;">—</td>`;
+                        }
+                        const abs = Math.abs(w.discrepancy);
+                        const col = abs < 1 ? '#059669' : (abs < 100 ? '#d97706' : '#dc2626');
+                        return `<td class="r num" style="color:${col}; font-weight:900;">${C.fmt(w.discrepancy, true)}</td>`;
+                      }).join('')}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px; border-top:1px solid #e2e8f0; background:${reconCls === 'ok' ? '#ecfdf5' : (reconCls === 'warn' ? '#fffbeb' : '#fef2f2')}; font-size:12px;">
+                <span style="color:#475569;">Cały miesiąc: Δ konta <strong>${C.fmt(sum.accountsDelta, true)}</strong> • bilans <strong>${C.fmt(sum.balance, true)}</strong></span>
+                <span class="num" style="font-weight:900; color:${reconCls === 'ok' ? '#059669' : (reconCls === 'warn' ? '#d97706' : '#dc2626')};">
+                  Razem m-c: ${C.fmt(sum.discrepancy, true)}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -1423,6 +1480,11 @@ window.BR_APP = (() => {
     M.toast('Usunięto operację inwestycyjną');
   }
 
+  function snapshotWeek(weekKey) {
+    const val = S.snapshotWeekAccounts(currentYear, currentMonth, weekKey);
+    M.toast(`Zapisano stan kont (${C.fmt(val)}) dla tygodnia ${weekKey.replace('w', '')}`);
+  }
+
   function startSectionEdit(section) {
     editSections[section] = true;
     render();
@@ -1444,6 +1506,30 @@ window.BR_APP = (() => {
       editSections.accounts = false;
       S.updateMonthAccounts(currentYear, currentMonth, openingVal, patch);
       M.toast('Zapisano stan kont');
+      return;
+    }
+
+    if (section === 'weeklyRecon') {
+      const weeklyMap = {};
+      ['w1', 'w2', 'w3', 'w4', 'w5'].forEach(k => {
+        const accEl = document.querySelector(`[data-edit-week-acc="${k}"]`);
+        const manEl = document.querySelector(`[data-edit-week-man="${k}"]`);
+        const accRaw = accEl ? String(accEl.value || '').trim().replace(',', '.') : '';
+        const manRaw = manEl ? String(manEl.value || '').trim().replace(',', '.') : '';
+        const entry = {};
+        if (accRaw !== '' && Number.isFinite(parseFloat(accRaw))) {
+          entry.closingAccounts = parseFloat(accRaw);
+        }
+        if (manRaw !== '' && Number.isFinite(parseFloat(manRaw))) {
+          entry.manualDiscrepancy = parseFloat(manRaw);
+        }
+        if (Object.keys(entry).length > 0) {
+          weeklyMap[k] = entry;
+        }
+      });
+      editSections.weeklyRecon = false;
+      S.saveWeeklyRecon(currentYear, currentMonth, weeklyMap);
+      M.toast('Zapisano niezgodność tygodniową');
       return;
     }
 
@@ -1596,6 +1682,7 @@ window.BR_APP = (() => {
     editInvTx,
     deleteInvTx,
     updateNetWorthField,
+    snapshotWeek,
     startSectionEdit,
     cancelSectionEdit,
     saveSectionEdit,

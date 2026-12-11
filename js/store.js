@@ -39,7 +39,8 @@ window.BR_STORE = (() => {
         { id: 'loan_michal', name: 'Michał', amount: 0 },
         { id: 'loan_julia', name: 'Julia', amount: 0 }
       ],
-      paidRecurring: {} // { recId: txId }
+      paidRecurring: {}, // { recId: txId }
+      weeklyRecon: {} // { w1..w5: { closingAccounts, manualDiscrepancy } }
     };
   }
 
@@ -288,6 +289,10 @@ window.BR_STORE = (() => {
         if ((lm.loansUpdatedAt || 0) > (sm.loansUpdatedAt || 0)) {
           out.loans = clone(lm.loans);
           out.loansUpdatedAt = lm.loansUpdatedAt;
+        }
+        if ((lm.weeklyReconUpdatedAt || 0) > (sm.weeklyReconUpdatedAt || 0)) {
+          out.weeklyRecon = clone(lm.weeklyRecon || {});
+          out.weeklyReconUpdatedAt = lm.weeklyReconUpdatedAt;
         }
 
         const pr = { ...(sm.paidRecurring || {}), ...(lm.paidRecurring || {}) };
@@ -705,6 +710,92 @@ window.BR_STORE = (() => {
     return true;
   }
 
+  // ---- KONTROLA NIEZGODNOŚCI TYGODNIOWA (5 TYGODNI W MIESIĄCU) ----
+  const MONTH_WEEKS = [
+    { key: 'w1', label: 'Tydz. 1', range: '1–7', from: 1, to: 7 },
+    { key: 'w2', label: 'Tydz. 2', range: '8–14', from: 8, to: 14 },
+    { key: 'w3', label: 'Tydz. 3', range: '15–21', from: 15, to: 21 },
+    { key: 'w4', label: 'Tydz. 4', range: '22–28', from: 22, to: 28 },
+    { key: 'w5', label: 'Tydz. 5', range: '29–31', from: 29, to: 31 }
+  ];
+
+  function getWeeklyReconciliation(year, monthId) {
+    const md = getMonthData(year, monthId);
+    const sum = getMonthSummary(year, monthId);
+    const yd = getYearData(year);
+    const monthTxs = yd.transactions.filter(t => t.month === monthId);
+    const saved = md.weeklyRecon || {};
+
+    let prevClosing = sum.openingBalance;
+    let accumBalanceSinceClose = 0;
+
+    return MONTH_WEEKS.map(w => {
+      const wTxs = monthTxs.filter(t => {
+        const d = t.date ? parseInt(t.date.slice(8, 10), 10) : 1;
+        return d >= w.from && d <= w.to;
+      });
+      const weekBalance = Number(wTxs.reduce((acc, t) => {
+        const v = Number(t.amount) || 0;
+        return acc + (t.type === 'income' ? v : -v);
+      }, 0).toFixed(2));
+
+      const entry = saved[w.key] || {};
+      const hasClosing = entry.closingAccounts !== undefined && entry.closingAccounts !== null && entry.closingAccounts !== '';
+      const hasManual = entry.manualDiscrepancy !== undefined && entry.manualDiscrepancy !== null && entry.manualDiscrepancy !== '';
+      const closingAccounts = hasClosing ? Number(entry.closingAccounts) : null;
+      const manualDiscrepancy = hasManual ? Number(entry.manualDiscrepancy) : null;
+
+      let accountsDelta = null;
+      let discrepancy = null;
+      let mode = 'empty';
+
+      accumBalanceSinceClose = Number((accumBalanceSinceClose + weekBalance).toFixed(2));
+
+      if (hasClosing) {
+        accountsDelta = Number((closingAccounts - prevClosing).toFixed(2));
+        discrepancy = Number((accountsDelta - accumBalanceSinceClose).toFixed(2));
+        prevClosing = closingAccounts;
+        accumBalanceSinceClose = 0;
+        mode = 'auto';
+      } else if (hasManual) {
+        discrepancy = manualDiscrepancy;
+        mode = 'manual';
+      }
+
+      return {
+        ...w,
+        txCount: wTxs.length,
+        weekBalance,
+        closingAccounts,
+        manualDiscrepancy,
+        accountsDelta,
+        discrepancy,
+        mode
+      };
+    });
+  }
+
+  function saveWeeklyRecon(year, monthId, weeklyMap) {
+    const md = getMonthData(year, monthId);
+    md.weeklyRecon = weeklyMap || {};
+    md.weeklyReconUpdatedAt = Date.now();
+    commit();
+  }
+
+  function snapshotWeekAccounts(year, monthId, weekKey) {
+    const md = getMonthData(year, monthId);
+    const sum = getMonthSummary(year, monthId);
+    if (!md.weeklyRecon) md.weeklyRecon = {};
+    const prev = md.weeklyRecon[weekKey] || {};
+    md.weeklyRecon[weekKey] = {
+      ...prev,
+      closingAccounts: Number(sum.accountsTotal.toFixed(2))
+    };
+    md.weeklyReconUpdatedAt = Date.now();
+    commit();
+    return sum.accountsTotal;
+  }
+
   // ---- AKTUALIZACJE KONT, BUDŻETÓW, STAŁYCH, POŻYCZEK ----
   function updateMonthBudgets(year, monthId, budgetsMap) {
     const md = getMonthData(year, monthId);
@@ -1054,6 +1145,9 @@ window.BR_STORE = (() => {
     saveHistoricalMonthTotals,
     getMonthSummary,
     carryForwardFromPrevMonth,
+    getWeeklyReconciliation,
+    saveWeeklyRecon,
+    snapshotWeekAccounts,
     updateMonthBudgets,
     updateMonthAccounts,
     saveLoan,
