@@ -710,90 +710,171 @@ window.BR_STORE = (() => {
     return true;
   }
 
-  // ---- KONTROLA NIEZGODNOŚCI TYGODNIOWA (5 TYGODNI W MIESIĄCU) ----
+  // ---- KONTROLA NIEZGODNOŚCI TYGODNIOWA (SZCZELNE CHECKPOINTY — 5 TYGODNI) ----
   const MONTH_WEEKS = [
-    { key: 'w1', label: 'Tydz. 1', range: '1–7', from: 1, to: 7 },
-    { key: 'w2', label: 'Tydz. 2', range: '8–14', from: 8, to: 14 },
-    { key: 'w3', label: 'Tydz. 3', range: '15–21', from: 15, to: 21 },
-    { key: 'w4', label: 'Tydz. 4', range: '22–28', from: 22, to: 28 },
-    { key: 'w5', label: 'Tydz. 5', range: '29–31', from: 29, to: 31 }
+    { key: 'w1', label: 'Tydz. 1' },
+    { key: 'w2', label: 'Tydz. 2' },
+    { key: 'w3', label: 'Tydz. 3' },
+    { key: 'w4', label: 'Tydz. 4' },
+    { key: 'w5', label: 'Tydz. 5' }
   ];
+
+  function fmtShortDayMonth(isoDate, fallbackMonth) {
+    if (isoDate && /^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+      return `${isoDate.slice(8, 10)}.${isoDate.slice(5, 7)}`;
+    }
+    return `01.${String(fallbackMonth).padStart(2, '0')}`;
+  }
 
   function getWeeklyReconciliation(year, monthId) {
     const md = getMonthData(year, monthId);
     const sum = getMonthSummary(year, monthId);
-    const yd = getYearData(year);
-    const monthTxs = yd.transactions.filter(t => t.month === monthId);
     const saved = md.weeklyRecon || {};
+    const padM = String(monthId).padStart(2, '0');
 
-    let prevClosing = sum.openingBalance;
-    let accumBalanceSinceClose = 0;
+    let prevAcc = Number(sum.openingBalance) || 0;
+    let prevBal = 0;
+    let prevDateLabel = `01.${padM}`;
+    let closedTotal = 0;
+    let lastClosedKey = null;
+    let lastClosedIdx = -1;
 
-    return MONTH_WEEKS.map(w => {
-      const wTxs = monthTxs.filter(t => {
-        const d = t.date ? parseInt(t.date.slice(8, 10), 10) : 1;
-        return d >= w.from && d <= w.to;
-      });
-      const weekBalance = Number(wTxs.reduce((acc, t) => {
-        const v = Number(t.amount) || 0;
-        return acc + (t.type === 'income' ? v : -v);
-      }, 0).toFixed(2));
-
+    const weeks = MONTH_WEEKS.map((w, idx) => {
       const entry = saved[w.key] || {};
-      const hasClosing = entry.closingAccounts !== undefined && entry.closingAccounts !== null && entry.closingAccounts !== '';
-      const hasManual = entry.manualDiscrepancy !== undefined && entry.manualDiscrepancy !== null && entry.manualDiscrepancy !== '';
-      const closingAccounts = hasClosing ? Number(entry.closingAccounts) : null;
-      const manualDiscrepancy = hasManual ? Number(entry.manualDiscrepancy) : null;
+      const hasSealed =
+        entry.closingAccounts !== undefined && entry.closingAccounts !== null && entry.closingAccounts !== '' &&
+        entry.closingTxBalance !== undefined && entry.closingTxBalance !== null && entry.closingTxBalance !== '';
 
-      let accountsDelta = null;
-      let discrepancy = null;
-      let mode = 'empty';
+      if (hasSealed) {
+        const closingAccounts = Number(entry.closingAccounts);
+        const closingTxBalance = Number(entry.closingTxBalance);
+        const accountsDelta = Number((closingAccounts - prevAcc).toFixed(2));
+        const txBalanceDelta = Number((closingTxBalance - prevBal).toFixed(2));
+        const discrepancy = Number((accountsDelta - txBalanceDelta).toFixed(2));
+        const endLabel = fmtShortDayMonth(entry.closedDate, padM);
+        const rangeLabel = entry.rangeLabel || `${prevDateLabel}–${endLabel}`;
 
-      accumBalanceSinceClose = Number((accumBalanceSinceClose + weekBalance).toFixed(2));
+        prevAcc = closingAccounts;
+        prevBal = closingTxBalance;
+        prevDateLabel = endLabel;
+        closedTotal = Number((closedTotal + discrepancy).toFixed(2));
+        lastClosedKey = w.key;
+        lastClosedIdx = idx;
 
-      if (hasClosing) {
-        accountsDelta = Number((closingAccounts - prevClosing).toFixed(2));
-        discrepancy = Number((accountsDelta - accumBalanceSinceClose).toFixed(2));
-        prevClosing = closingAccounts;
-        accumBalanceSinceClose = 0;
-        mode = 'auto';
-      } else if (hasManual) {
-        discrepancy = manualDiscrepancy;
-        mode = 'manual';
+        return {
+          ...w,
+          status: 'closed',
+          rangeLabel,
+          closedDate: entry.closedDate || null,
+          closingAccounts,
+          closingTxBalance,
+          accountsDelta,
+          txBalanceDelta,
+          discrepancy
+        };
       }
 
       return {
         ...w,
-        txCount: wTxs.length,
-        weekBalance,
-        closingAccounts,
-        manualDiscrepancy,
-        accountsDelta,
-        discrepancy,
-        mode
+        status: 'empty',
+        rangeLabel: '',
+        closedDate: null,
+        closingAccounts: null,
+        closingTxBalance: null,
+        accountsDelta: null,
+        txBalanceDelta: null,
+        discrepancy: null
       };
     });
+
+    // Bieżący otwarty okres (od ostatniego zamkniętego checkpointu do TERAZ)
+    const liveAccountsDelta = Number((sum.accountsTotal - prevAcc).toFixed(2));
+    const liveTxDelta = Number((sum.balance - prevBal).toFixed(2));
+    const liveDiscrepancy = Number((liveAccountsDelta - liveTxDelta).toFixed(2));
+
+    const nextIdx = lastClosedIdx + 1;
+    const nextWeekKey = nextIdx < MONTH_WEEKS.length ? MONTH_WEEKS[nextIdx].key : null;
+    const nextWeekLabel = nextIdx < MONTH_WEEKS.length ? MONTH_WEEKS[nextIdx].label : null;
+
+    if (nextWeekKey) {
+      weeks[nextIdx].status = 'active';
+      weeks[nextIdx].rangeLabel = `od ${prevDateLabel}`;
+      weeks[nextIdx].accountsDelta = liveAccountsDelta;
+      weeks[nextIdx].txBalanceDelta = liveTxDelta;
+      weeks[nextIdx].discrepancy = liveDiscrepancy;
+    }
+
+    return {
+      weeks,
+      live: {
+        fromLabel: prevDateLabel,
+        accountsDelta: liveAccountsDelta,
+        txBalanceDelta: liveTxDelta,
+        discrepancy: liveDiscrepancy,
+        nextWeekKey,
+        nextWeekLabel
+      },
+      closedTotal,
+      monthTotal: Number(sum.discrepancy.toFixed(2)),
+      lastClosedKey,
+      hasAnyClosed: lastClosedKey !== null
+    };
   }
 
-  function saveWeeklyRecon(year, monthId, weeklyMap) {
-    const md = getMonthData(year, monthId);
-    md.weeklyRecon = weeklyMap || {};
-    md.weeklyReconUpdatedAt = Date.now();
-    commit();
-  }
-
-  function snapshotWeekAccounts(year, monthId, weekKey) {
+  function closeNextWeek(year, monthId) {
     const md = getMonthData(year, monthId);
     const sum = getMonthSummary(year, monthId);
-    if (!md.weeklyRecon) md.weeklyRecon = {};
-    const prev = md.weeklyRecon[weekKey] || {};
-    md.weeklyRecon[weekKey] = {
-      ...prev,
-      closingAccounts: Number(sum.accountsTotal.toFixed(2))
+    const rec = getWeeklyReconciliation(year, monthId);
+    const targetKey = rec.live.nextWeekKey;
+    if (!targetKey) return null;
+
+    // Wyczyść ewentualne przestarzałe wpisy sprzed v2.5 (bez closingTxBalance)
+    const cleanMap = {};
+    MONTH_WEEKS.forEach(w => {
+      const e = md.weeklyRecon && md.weeklyRecon[w.key];
+      if (e && e.closingAccounts !== undefined && e.closingTxBalance !== undefined) {
+        cleanMap[w.key] = e;
+      }
+    });
+
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const padM = String(monthId).padStart(2, '0');
+    const endLabel = fmtShortDayMonth(todayIso, padM);
+    cleanMap[targetKey] = {
+      closingAccounts: Number(sum.accountsTotal.toFixed(2)),
+      closingTxBalance: Number(sum.balance.toFixed(2)),
+      closedDate: todayIso,
+      rangeLabel: `${rec.live.fromLabel}–${endLabel}`
     };
+
+    md.weeklyRecon = cleanMap;
     md.weeklyReconUpdatedAt = Date.now();
     commit();
-    return sum.accountsTotal;
+    return {
+      key: targetKey,
+      label: rec.live.nextWeekLabel,
+      discrepancy: rec.live.discrepancy,
+      rangeLabel: cleanMap[targetKey].rangeLabel
+    };
+  }
+
+  function undoLastWeekClose(year, monthId) {
+    const md = getMonthData(year, monthId);
+    const rec = getWeeklyReconciliation(year, monthId);
+    if (!rec.lastClosedKey) return false;
+    if (!md.weeklyRecon) return false;
+    delete md.weeklyRecon[rec.lastClosedKey];
+    md.weeklyReconUpdatedAt = Date.now();
+    commit();
+    return true;
+  }
+
+  function resetWeeklyRecon(year, monthId) {
+    const md = getMonthData(year, monthId);
+    md.weeklyRecon = {};
+    md.weeklyReconUpdatedAt = Date.now();
+    commit();
   }
 
   // ---- AKTUALIZACJE KONT, BUDŻETÓW, STAŁYCH, POŻYCZEK ----
@@ -1146,8 +1227,9 @@ window.BR_STORE = (() => {
     getMonthSummary,
     carryForwardFromPrevMonth,
     getWeeklyReconciliation,
-    saveWeeklyRecon,
-    snapshotWeekAccounts,
+    closeNextWeek,
+    undoLastWeekClose,
+    resetWeeklyRecon,
     updateMonthBudgets,
     updateMonthAccounts,
     saveLoan,
