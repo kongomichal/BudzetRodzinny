@@ -32,7 +32,8 @@ window.BR_CONST = (() => {
     { id: 'Samorozwój', label: 'Samorozwój', icon: '📚', color: '#0891b2', bg: '#cffafe', defaultBudget: 0 },
     { id: 'Inne', label: 'Inne', icon: '📦', color: '#475569', bg: '#f1f5f9', defaultBudget: 300 },
     { id: 'Julia', label: 'Julia', icon: '👩', color: '#e11d48', bg: '#ffe4e6', defaultBudget: 1500 },
-    { id: 'Michał', label: 'Michał', icon: '👨', color: '#0284c7', bg: '#e0f2fe', defaultBudget: 1500 }
+    { id: 'Michał', label: 'Michał', icon: '👨', color: '#0284c7', bg: '#e0f2fe', defaultBudget: 1500 },
+    { id: 'Niezgodność', label: 'Niezgodność', icon: '⚖️', color: '#b91c1c', bg: '#fee2e2', defaultBudget: 0 }
   ];
 
   // 3 kategorie wpływów 1:1 z arkusza

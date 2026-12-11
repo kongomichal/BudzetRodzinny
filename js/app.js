@@ -471,58 +471,6 @@ window.BR_APP = (() => {
     const filteredSum = list.reduce((acc, t) => acc + (t.type === 'income' ? t.amount : -t.amount), 0);
     const allCats = [...C.EXPENSE_CATEGORIES, ...C.INCOME_CATEGORIES];
 
-    // Separatory zamkniętych tygodni w Rejestrze (dla pojedynczego miesiąca)
-    let ledgerRowsHtml = '';
-    if (!list.length) {
-      ledgerRowsHtml = '<div class="empty-state">Brak operacji pasujących do filtrów.</div>';
-    } else if (currentMonth !== 'ALL') {
-      const weeklyRec = S.getWeeklyReconciliation(currentYear, currentMonth);
-      const closedCheckpoints = weeklyRec.weeks
-        .map((w, idx) => ({ ...w, nextLabel: weeklyRec.weeks[idx + 1]?.label || null }))
-        .filter(w => w.status === 'closed' && w.closedAt)
-        .sort((a, b) => b.closedAt - a.closedAt); // od najnowszego zamknięcia w dół
-
-      if (!closedCheckpoints.length) {
-        ledgerRowsHtml = list.map(renderTxRow).join('');
-      } else {
-        const renderWeekDivider = (cp) => {
-          const abs = Math.abs(cp.discrepancy || 0);
-          const discCol = abs < 1 ? '#059669' : (abs < 100 ? '#d97706' : '#dc2626');
-          const nextTxt = cp.nextLabel ? `↑ Otwarty: <strong>${cp.nextLabel}</strong>` : '↑ Po zamknięciu';
-          return `
-            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:9px 14px; background:linear-gradient(90deg, #eff6ff 0%, #f8fafc 100%); border-top:2px solid #3b82f6; border-bottom:1px solid #cbd5e1; font-size:11.5px;">
-              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; color:#1e3a8a;">
-                <span style="font-weight:800;">🔒 Zamknięty ${cp.label} (${cp.rangeLabel})</span>
-                <span style="color:#64748b;">•</span>
-                <span style="color:#2563eb; font-weight:700;">${nextTxt}</span>
-              </div>
-              <div class="num" style="font-weight:800; color:${discCol};">
-                Niezgodność ${cp.label}: ${C.fmt(cp.discrepancy, true)}
-              </div>
-            </div>
-          `;
-        };
-
-        let cpIdx = 0;
-        const parts = [];
-        list.forEach(tx => {
-          const txTs = tx.createdAt || 0;
-          while (cpIdx < closedCheckpoints.length && txTs <= closedCheckpoints[cpIdx].closedAt) {
-            parts.push(renderWeekDivider(closedCheckpoints[cpIdx]));
-            cpIdx++;
-          }
-          parts.push(renderTxRow(tx));
-        });
-        while (cpIdx < closedCheckpoints.length) {
-          parts.push(renderWeekDivider(closedCheckpoints[cpIdx]));
-          cpIdx++;
-        }
-        ledgerRowsHtml = parts.join('');
-      }
-    } else {
-      ledgerRowsHtml = list.map(renderTxRow).join('');
-    }
-
     return `
       <div class="card">
         <div class="card-header">
@@ -557,7 +505,7 @@ window.BR_APP = (() => {
           </div>
         </div>
         <div style="border-top:1px solid #e2e8f0;">
-          ${ledgerRowsHtml}
+          ${list.length ? list.map(renderTxRow).join('') : '<div class="empty-state">Brak operacji pasujących do filtrów.</div>'}
         </div>
       </div>
     `;
@@ -590,7 +538,6 @@ window.BR_APP = (() => {
 
     const reconAbs = Math.abs(sum.discrepancy);
     const reconCls = reconAbs < 1 ? 'ok' : (reconAbs < 100 ? 'warn' : 'bad');
-    const weeklyRecon = S.getWeeklyReconciliation(currentYear, currentMonth);
 
     const recurringHtml = (st.recurring || []).map(rec => {
       const isPaid = !!(md.paidRecurring && md.paidRecurring[rec.id]);
@@ -687,108 +634,32 @@ window.BR_APP = (() => {
             </div>
           </div>
 
-          <!-- Kontrola niezgodności (Szczelna tygodniowa — checkpointy + bieżący tydzień od 0) -->
-          ${(() => {
-            const live = weeklyRecon.live;
-            const liveAbs = Math.abs(live.discrepancy);
-            const liveCls = liveAbs < 1 ? 'ok' : (liveAbs < 100 ? 'warn' : 'bad');
-            const liveCol = liveCls === 'ok' ? '#059669' : (liveCls === 'warn' ? '#d97706' : '#dc2626');
-            const liveBg = liveCls === 'ok' ? '#ecfdf5' : (liveCls === 'warn' ? '#fffbeb' : '#fef2f2');
-            return `
+          <!-- Kontrola niezgodności (Matematyka) -->
           <div class="card">
             <div class="card-header">
-              <h3 class="card-title">⚖️ Niezgodność tygodniowa — ${mName}</h3>
-              <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                ${weeklyRecon.hasAnyClosed ? `
-                  <button class="btn btn-sm btn-outline" title="Cofnij ostatnio zamknięty tydzień" onclick="BR_APP.undoLastWeek()">↺ Cofnij</button>
-                ` : ''}
-                ${live.nextWeekKey ? `
-                  <button class="btn btn-sm btn-primary" onclick="BR_APP.closeWeek()">🔒 Zamknij ${live.nextWeekLabel}</button>
-                ` : ''}
-              </div>
+              <h3 class="card-title">⚖️ Kontrola niezgodności (Matematyka)</h3>
             </div>
             <div class="card-body no-pad">
-              <!-- Bieżący okres od ostatniego zamknięcia (zeruje się po zamknięciu tygodnia!) -->
-              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 14px; background:${liveBg}; border-bottom:1px solid #e2e8f0;">
-                <div>
-                  <div style="font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:0.3px; color:#475569;">
-                    Bieżący okres (${live.nextWeekLabel ? live.nextWeekLabel + ' • ' : ''}od ${live.fromLabel})
-                  </div>
-                  <div style="font-size:11.5px; color:#64748b; margin-top:2px;">
-                    Δ konta <strong>${C.fmt(live.accountsDelta, true)}</strong> • Δ operacje <strong>${C.fmt(live.txBalanceDelta, true)}</strong>
-                  </div>
-                </div>
-                <div class="num" style="font-size:20px; font-weight:900; color:${liveCol};">
-                  ${C.fmt(live.discrepancy, true)}
-                </div>
-              </div>
-
-              <!-- 5 kolumn tygodni (zamknięte na stałe + aktywny bieżący) -->
-              <div class="table-scroll">
-                <table class="tbl" style="min-width:520px;">
-                  <thead>
-                    <tr>
-                      <th style="width:124px;">Okres</th>
-                      ${weeklyRecon.weeks.map(w => `
-                        <th class="r" style="${w.status === 'active' ? 'background:#eff6ff; color:#1d4ed8;' : ''}">
-                          <div>${w.label}</div>
-                          <div style="font-size:9.5px; font-weight:600; opacity:0.8; text-transform:none;">
-                            ${w.rangeLabel || '—'}
-                          </div>
-                        </th>
-                      `).join('')}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td style="font-size:11.5px; font-weight:700;">Δ Operacje</td>
-                      ${weeklyRecon.weeks.map(w => `
-                        <td class="r num" style="font-size:11.5px; ${w.status === 'active' ? 'background:#f8fafc;' : ''} color:${w.status === 'empty' ? '#94a3b8' : '#0f172a'};">
-                          ${w.status !== 'empty' ? C.fmtShort(w.txBalanceDelta) : '—'}
-                        </td>
-                      `).join('')}
-                    </tr>
-                    <tr>
-                      <td style="font-size:11.5px; font-weight:700;">Stan kont (koniec)</td>
-                      ${weeklyRecon.weeks.map(w => `
-                        <td class="r num" style="font-size:11.5px; ${w.status === 'active' ? 'background:#f8fafc; color:#2563eb; font-weight:700;' : ''}">
-                          ${w.status === 'closed'
-                            ? `<strong>${C.fmtShort(w.closingAccounts)}</strong>`
-                            : (w.status === 'active' ? 'bieżący' : '<span style="color:#94a3b8;">—</span>')}
-                        </td>
-                      `).join('')}
-                    </tr>
-                    <tr class="total-row">
-                      <td style="font-size:11.5px;">NIEZGODNOŚĆ</td>
-                      ${weeklyRecon.weeks.map(w => {
-                        if (w.status === 'empty') {
-                          return `<td class="r num" style="color:#94a3b8;">—</td>`;
-                        }
-                        const abs = Math.abs(w.discrepancy);
-                        const col = abs < 1 ? '#059669' : (abs < 100 ? '#d97706' : '#dc2626');
-                        return `
-                          <td class="r num" style="color:${col}; font-weight:900; ${w.status === 'active' ? 'background:#eff6ff;' : ''}">
-                            ${C.fmt(w.discrepancy, true)}
-                          </td>
-                        `;
-                      }).join('')}
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              <!-- Szczelne podsumowanie całego miesiąca (zamknięte + bieżący = dokładnie cały m-c) -->
-              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 14px; border-top:1px solid #e2e8f0; background:${reconCls === 'ok' ? '#ecfdf5' : (reconCls === 'warn' ? '#fffbeb' : '#fef2f2')}; font-size:12px;">
-                <span style="color:#475569;">
-                  Zamknięte: <strong>${C.fmt(weeklyRecon.closedTotal, true)}</strong> • Bieżący: <strong>${C.fmt(live.discrepancy, true)}</strong>
-                </span>
-                <span class="num" style="font-weight:900; color:${reconCls === 'ok' ? '#059669' : (reconCls === 'warn' ? '#d97706' : '#dc2626')};">
-                  Razem m-c: ${C.fmt(sum.discrepancy, true)}
-                </span>
-              </div>
+              <table class="tbl">
+                <tbody>
+                  <tr>
+                    <td>Zmiana stanu kont (teraz – początek)</td>
+                    <td class="r num" style="font-weight:700;">${C.fmt(sum.accountsDelta, true)}</td>
+                  </tr>
+                  <tr>
+                    <td>Bilans operacji (dochody – wydatki)</td>
+                    <td class="r num" style="font-weight:700;">${C.fmt(sum.balance, true)}</td>
+                  </tr>
+                  <tr class="total-row">
+                    <td>NIEZGODNOŚĆ W MIESIĄCU</td>
+                    <td class="r num" style="font-size:16px; color:${reconCls === 'ok' ? '#059669' : (reconCls === 'warn' ? '#d97706' : '#dc2626')};">
+                      ${C.fmt(sum.discrepancy, true)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-          </div>`;
-          })()}
+          </div>
 
           <!-- Pożyczone komuś -->
           <div class="card">
@@ -1553,26 +1424,6 @@ window.BR_APP = (() => {
     M.toast('Usunięto operację inwestycyjną');
   }
 
-  function closeWeek() {
-    const rec = S.getWeeklyReconciliation(currentYear, currentMonth);
-    if (!rec.live.nextWeekKey) {
-      M.toast('Wszystkie 5 tygodni w tym miesiącu są już zamknięte');
-      return;
-    }
-    const msg = `Zamknąć ${rec.live.nextWeekLabel} (okres od ${rec.live.fromLabel} do dziś) z niezgodnością ${C.fmt(rec.live.discrepancy, true)}?\n\nPo zamknięciu bieżący tydzień wyzeruje się do 0,00 zł, a ${C.fmt(rec.live.discrepancy, true)} zostanie zapisane w sumie miesiąca.`;
-    if (!confirm(msg)) return;
-    const res = S.closeNextWeek(currentYear, currentMonth);
-    if (res) {
-      M.toast(`Zamknięto ${res.label} (${res.rangeLabel}): ${C.fmt(res.discrepancy, true)}. Nowy okres startuje od 0,00 zł.`);
-    }
-  }
-
-  function undoLastWeek() {
-    if (!confirm('Cofnąć ostatnio zamknięty tydzień?')) return;
-    const ok = S.undoLastWeekClose(currentYear, currentMonth);
-    if (ok) M.toast('Cofnięto ostatnie zamknięcie tygodnia');
-  }
-
   function startSectionEdit(section) {
     editSections[section] = true;
     render();
@@ -1746,8 +1597,6 @@ window.BR_APP = (() => {
     editInvTx,
     deleteInvTx,
     updateNetWorthField,
-    closeWeek,
-    undoLastWeek,
     startSectionEdit,
     cancelSectionEdit,
     saveSectionEdit,
